@@ -1,0 +1,917 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Allocators — Video to Action Scene Graphs</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F172A'/%3E%3Cpath d='M14 20 L34 32 L14 44' stroke='%2322C55E' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='38' y='42' width='14' height='7' rx='3' fill='%2322D3EE'/%3E%3C/svg%3E">
+<meta name="description" content="A pipeline that turns a phone video of a human doing a task into a structured action graph and grasp geometry a robot can execute.">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+:root {
+  --bg: #0F172A;
+  --bg-deep: #0B1222;
+  --panel: #1E293B;
+  --panel-2: #162034;
+  --border: #334155;
+  --border-soft: #24324a;
+  --text: #F8FAFC;
+  --muted: #94A3B8;
+  --accent: #22C55E;
+  --accent-dim: #16A34A;
+  --cyan: #22D3EE;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --radius: 14px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-x: hidden;
+}
+
+::selection { background: rgba(34, 197, 94, .3); }
+
+a { color: var(--accent); text-decoration: none; cursor: pointer; }
+a:hover { color: #4ADE80; }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 1.5rem; }
+
+/* ---------- nav ---------- */
+.nav {
+  position: fixed; top: 1rem; left: 1rem; right: 1rem; z-index: 50;
+  display: flex; justify-content: center;
+  pointer-events: none;
+}
+.nav-inner {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: .25rem;
+  background: rgba(15, 23, 42, .78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  padding: .4rem .5rem .4rem 1.1rem;
+  max-width: 100%;
+}
+.nav-logo {
+  font-family: var(--mono); font-weight: 600; font-size: .95rem;
+  color: var(--text); margin-right: .75rem; white-space: nowrap;
+}
+.nav-logo .tick { color: var(--accent); }
+.nav-links { display: flex; align-items: center; gap: .1rem; }
+.nav-links a {
+  font-size: .85rem; color: var(--muted);
+  padding: .55rem .8rem; border-radius: 999px;
+  transition: color .2s, background-color .2s;
+  white-space: nowrap; cursor: pointer;
+}
+.nav-links a:hover { color: var(--text); background: rgba(255,255,255,.06); }
+.nav-cta {
+  display: inline-flex; align-items: center; gap: .45rem;
+  font-family: var(--mono); font-size: .8rem; font-weight: 600;
+  color: #052E16 !important;
+  background: var(--accent);
+  padding: .55rem .95rem; border-radius: 999px;
+  margin-left: .5rem;
+  transition: background-color .2s;
+  cursor: pointer;
+}
+.nav-cta:hover { background: #4ADE80; color: #052E16 !important; }
+.nav-cta svg { width: 15px; height: 15px; fill: currentColor; }
+@media (max-width: 720px) {
+  .nav-links a:not(.nav-cta) { display: none; }
+  .nav-inner { padding-left: 1rem; }
+}
+
+/* ---------- hero ---------- */
+.hero {
+  position: relative;
+  min-height: 100svh;
+  display: flex; align-items: center;
+  overflow: hidden;
+  background: radial-gradient(1200px 700px at 75% 40%, #12203c 0%, var(--bg) 55%, var(--bg-deep) 100%);
+}
+#splats {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  display: block;
+}
+.hero-fade {
+  position: absolute; inset: 0;
+  background: linear-gradient(to right, rgba(15,23,42,.92) 0%, rgba(15,23,42,.55) 42%, rgba(15,23,42,0) 70%);
+  pointer-events: none;
+}
+@media (max-width: 860px) {
+  .hero-fade { background: rgba(15, 23, 42, .72); }
+}
+.hero-content {
+  position: relative; z-index: 2;
+  max-width: 1080px; margin: 0 auto; width: 100%;
+  padding: 7.5rem 1.5rem 4rem;
+}
+.eyebrow {
+  font-family: var(--mono); font-size: .78rem; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--accent);
+  display: inline-flex; align-items: center; gap: .6rem;
+  margin-bottom: 1.4rem;
+}
+.eyebrow::before {
+  content: ""; width: 26px; height: 1px; background: var(--accent);
+}
+.hero h1 {
+  font-family: var(--mono);
+  font-size: clamp(1.8rem, 4.4vw, 3.1rem);
+  font-weight: 700; line-height: 1.2; letter-spacing: -.02em;
+  max-width: 30ch;
+}
+.hero h1 .green { color: var(--accent); }
+.hero h1 .dim { color: var(--muted); font-size: .55em; font-weight: 500; }
+.hero p.sub {
+  margin-top: 1.5rem; max-width: 54ch;
+  font-size: clamp(1rem, 1.6vw, 1.15rem);
+  font-weight: 300; color: var(--muted);
+}
+.hero p.sub b { color: var(--text); font-weight: 500; }
+.hero-ctas { margin-top: 2.4rem; display: flex; flex-wrap: wrap; gap: .8rem; }
+.btn {
+  display: inline-flex; align-items: center; gap: .55rem;
+  font-family: var(--mono); font-size: .9rem; font-weight: 600;
+  padding: .85rem 1.5rem; border-radius: 10px;
+  border: 1px solid transparent;
+  transition: background-color .2s, border-color .2s, color .2s;
+  cursor: pointer; min-height: 44px;
+}
+.btn svg { width: 16px; height: 16px; fill: currentColor; }
+.btn-solid { background: var(--accent); color: #052E16; }
+.btn-solid:hover { background: #4ADE80; color: #052E16; }
+.btn-ghost { border-color: var(--border); color: var(--text); }
+.btn-ghost:hover { border-color: var(--accent); color: var(--text); background: rgba(34,197,94,.07); }
+.hero-meta {
+  margin-top: 3.2rem; display: flex; flex-wrap: wrap; gap: 2.2rem;
+  font-family: var(--mono); font-size: .8rem; color: var(--muted);
+}
+.hero-meta div b {
+  display: block; color: var(--text); font-size: 1.15rem; font-weight: 600;
+}
+.scroll-hint {
+  position: absolute; bottom: 1.6rem; left: 50%; transform: translateX(-50%);
+  z-index: 2; color: var(--muted); opacity: .7;
+}
+.scroll-hint svg { width: 20px; height: 20px; stroke: currentColor; animation: bob 2.2s ease-in-out infinite; }
+@keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(7px); } }
+
+/* ---------- sections ---------- */
+section.block { padding: 6rem 0 1rem; }
+.sec-label {
+  font-family: var(--mono); font-size: .78rem; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--accent); margin-bottom: .9rem;
+  display: inline-flex; align-items: center; gap: .6rem;
+}
+.sec-label::before { content: ""; width: 26px; height: 1px; background: var(--accent); }
+h2.sec-title {
+  font-family: var(--mono); font-weight: 700; letter-spacing: -.015em;
+  font-size: clamp(1.5rem, 3vw, 2.1rem); line-height: 1.25;
+  max-width: 26ch;
+}
+p.sec-sub { margin-top: .9rem; color: var(--muted); max-width: 62ch; font-weight: 300; }
+
+/* reveal on scroll */
+.reveal { opacity: 0; transform: translateY(22px); transition: opacity .6s ease, transform .6s ease; }
+.reveal.in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .reveal { opacity: 1; transform: none; transition: none; }
+  .scroll-hint svg { animation: none; }
+}
+
+/* ---------- pipeline ---------- */
+.pipe {
+  margin-top: 3rem;
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: .9rem;
+  position: relative;
+}
+@media (max-width: 960px) { .pipe { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .pipe { grid-template-columns: 1fr; } }
+.stage {
+  background: linear-gradient(180deg, var(--panel) 0%, var(--panel-2) 100%);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  padding: 1.3rem 1.15rem 1.25rem;
+  position: relative;
+  transition: border-color .25s, transform .25s;
+  cursor: pointer;
+}
+.stage:hover { border-color: var(--accent-dim); transform: translateY(-3px); }
+.stage .num {
+  font-family: var(--mono); font-size: .72rem; color: var(--accent);
+  letter-spacing: .1em;
+}
+.stage h3 {
+  font-family: var(--mono); font-size: .98rem; font-weight: 600;
+  margin: .55rem 0 .5rem; line-height: 1.35;
+}
+.stage p { font-size: .85rem; color: var(--muted); font-weight: 300; }
+.stage .arrow {
+  position: absolute; top: 50%; right: -0.85rem; transform: translateY(-50%);
+  z-index: 2; color: var(--accent-dim);
+  display: flex;
+}
+.stage .arrow svg { width: 16px; height: 16px; stroke: currentColor; }
+.stage:last-child .arrow { display: none; }
+@media (max-width: 960px) { .stage .arrow { display: none; } }
+
+/* ---------- stack ---------- */
+.stack-grid {
+  margin-top: 3rem;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: .9rem;
+}
+@media (max-width: 900px) { .stack-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .stack-grid { grid-template-columns: 1fr; } }
+.tool {
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  padding: 1.35rem 1.25rem;
+  display: flex; flex-direction: column; gap: .5rem;
+  transition: border-color .25s, background-color .25s;
+  cursor: pointer;
+}
+a.tool { color: inherit; }
+a.tool:hover { border-color: var(--accent-dim); background: #182540; color: inherit; }
+.tool-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.tool h3 { font-family: var(--mono); font-size: .95rem; font-weight: 600; }
+.tool .tag {
+  font-family: var(--mono); font-size: .66rem; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--cyan);
+  border: 1px solid rgba(34, 211, 238, .35);
+  padding: .15rem .5rem; border-radius: 999px; white-space: nowrap;
+}
+.tool p { font-size: .85rem; color: var(--muted); font-weight: 300; }
+
+/* ---------- roadmap ---------- */
+.road-grid {
+  margin-top: 3rem;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: .9rem;
+}
+@media (max-width: 900px) { .road-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .road-grid { grid-template-columns: 1fr; } }
+a.road {
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  padding: 1.35rem 1.25rem;
+  color: inherit; cursor: pointer;
+  display: flex; flex-direction: column; gap: .55rem;
+  transition: border-color .25s, background-color .25s, transform .25s;
+}
+a.road:hover { border-color: var(--accent-dim); background: #182540; transform: translateY(-3px); color: inherit; }
+.road-top { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.road .eno {
+  font-family: var(--mono); font-size: .72rem; color: var(--accent); letter-spacing: .1em;
+}
+.road .tcount { font-family: var(--mono); font-size: .7rem; color: var(--muted); }
+.road h3 { font-family: var(--mono); font-size: .95rem; font-weight: 600; line-height: 1.4; }
+.road p { font-size: .85rem; color: var(--muted); font-weight: 300; }
+.road-ctas { margin-top: 2.2rem; display: flex; flex-wrap: wrap; gap: .8rem; }
+
+/* ---------- team ---------- */
+.team-grid {
+  margin-top: 3rem;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: .9rem;
+}
+@media (max-width: 860px) { .team-grid { grid-template-columns: repeat(2, 1fr); } }
+.member {
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  padding: 1.5rem 1.25rem;
+  text-align: center;
+  transition: border-color .25s, transform .25s;
+  cursor: pointer;
+}
+.member:hover { border-color: var(--accent-dim); transform: translateY(-3px); }
+.avatar {
+  width: 58px; height: 58px; margin: 0 auto .9rem;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-weight: 600; font-size: 1rem;
+  color: #052E16;
+  background: linear-gradient(135deg, var(--accent), var(--cyan));
+}
+.member h3 { font-size: .95rem; font-weight: 600; }
+.member p { font-family: var(--mono); font-size: .72rem; color: var(--muted); margin-top: .3rem; letter-spacing: .05em; }
+
+/* ---------- footer ---------- */
+footer {
+  margin-top: 6rem;
+  border-top: 1px solid var(--border-soft);
+  padding: 2.5rem 0 3rem;
+}
+.foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.2rem;
+}
+.foot .flogo { font-family: var(--mono); font-weight: 600; }
+.foot .flogo .tick { color: var(--accent); }
+.foot nav { display: flex; flex-wrap: wrap; gap: 1.4rem; font-size: .85rem; }
+.foot nav a { color: var(--muted); transition: color .2s; }
+.foot nav a:hover { color: var(--text); }
+.foot .fnote { width: 100%; font-size: .78rem; color: var(--muted); font-weight: 300; }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-inner">
+    <span class="nav-logo"><span class="tick">&gt;</span> allocators<span class="tick">_</span></span>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a href="#pipeline">How it works</a>
+      <a href="#stack">Technology</a>
+      <a href="#roadmap">Roadmap</a>
+      <a href="#team">Team</a>
+      <a class="nav-cta" href="https://github.com/Allocators-inzva/allocators" aria-label="GitHub repository">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+        GitHub
+      </a>
+    </nav>
+  </div>
+</header>
+
+<section class="hero">
+  <canvas id="splats" aria-hidden="true"></canvas>
+  <div class="hero-fade" aria-hidden="true"></div>
+  <div class="hero-content">
+    <span class="eyebrow">inzva research project</span>
+    <h1>Video →<br><span class="green">Action Scene</span> graphs<br> using your phone<br>
+      <!-- <span class="dim">mono-camera</span> -->
+    </h1>
+    <p class="sub">Allocators turns a <b>phone video</b> of a person doing a task into a <b>structured action graph</b> and <b>grasp geometry</b> a robot can execute — grounded in a 3D Gaussian reconstruction of the scene. No teleoperation. No motion capture. No special hardware.</p>
+    <div class="hero-ctas">
+      <a class="btn btn-solid" href="#pipeline">See how it works</a>
+      <a class="btn btn-ghost" href="https://github.com/Allocators-inzva/allocators">View on GitHub</a>
+    </div>
+    <div class="hero-meta">
+      <div><b>1</b> camera, monocular</div>
+      <div><b>0</b> teleop rigs</div>
+      <div><b>3D</b> grounded grasps</div>
+    </div>
+  </div>
+  <div class="scroll-hint" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+  </div>
+</section>
+
+<main class="wrap">
+
+  <section class="block" id="pipeline">
+    <div class="reveal">
+      <span class="sec-label">How it works</span>
+      <h2 class="sec-title">From casual video to executable plan</h2>
+      <p class="sec-sub">Five stages take a single monocular video — the format the entire internet is already recorded in — and turn it into a plan a robot can act on. If it needed multiview, it couldn't scale.</p>
+    </div>
+    <div class="pipe">
+      <div class="stage reveal">
+        <span class="num">01</span>
+        <h3>Phone video</h3>
+        <p>~10s of a person doing a task, single moving camera. Real footage, VITRA episodes, or Isaac Lab sim recordings.</p>
+        <span class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+      <div class="stage reveal">
+        <span class="num">02</span>
+        <h3>3D scene reconstruction</h3>
+        <p>Gaussian Splatting via gsplat or Postshot, with LangSplat embedding language into the Gaussians.</p>
+        <span class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+      <div class="stage reveal">
+        <span class="num">03</span>
+        <h3>Motion + action extraction</h3>
+        <p>D4RT (via Open-d4rt) lifts video to 3D point tracks, depth and camera; GPT-4V segments semantic actions.</p>
+        <span class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+      <div class="stage reveal">
+        <span class="num">04</span>
+        <h3>Action graph</h3>
+        <p>Nodes are object states — plate: dirty, plate: clean. Edges are manipulation actions — pick up, scrub, rinse, place.</p>
+        <span class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      </div>
+      <div class="stage reveal">
+        <span class="num">05</span>
+        <h3>Grasp poses</h3>
+        <p>AnyGrasp candidates filtered by Gaussian surface normals — per-step grasp geometry grounded in the scene.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="stack">
+    <div class="reveal">
+      <span class="sec-label">Technology</span>
+      <h2 class="sec-title">Built on state-of-the-art research</h2>
+      <p class="sec-sub">Best-in-class open components, connected in a way nobody has: casual video, 3D reconstruction, action structure and grasp geometry in one pipeline.</p>
+    </div>
+    <div class="stack-grid">
+      <a class="tool reveal" href="https://github.com/Lijiaxin0111/Open-d4rt">
+        <div class="tool-head"><h3>Open-d4rt</h3><span class="tag">motion</span></div>
+        <p>Reproduction of D4RT (CVPR 2026): unified transformer for depth, correspondence and camera from monocular video. 32f and 48f checkpoints released.</p>
+      </a>
+      <a class="tool reveal" href="https://github.com/microsoft/VITRA/">
+        <div class="tool-head"><h3>VITRA</h3><span class="tag">data</span></div>
+        <p>Microsoft's labelled episodes: .h5 with robot states, actions and kinematics, paired with .mp4 head-cam video. Our validation ground truth.</p>
+      </a>
+      <a class="tool reveal" href="https://isaac-sim.github.io/IsaacLab/">
+        <div class="tool-head"><h3>Isaac Lab</h3><span class="tag">sim</span></div>
+        <p>Simulated egocentric mono video, exported as .mp4/.mkv with perfect ground truth: object poses, states, camera trajectory, contacts.</p>
+      </a>
+      <a class="tool reveal" href="https://github.com/nerfstudio-project/gsplat">
+        <div class="tool-head"><h3>gsplat / Postshot</h3><span class="tag">scene</span></div>
+        <p>3D Gaussian Splatting reconstruction of the workspace — the geometric substrate everything downstream is grounded in.</p>
+      </a>
+      <a class="tool reveal" href="https://github.com/minghanqin/LangSplat">
+        <div class="tool-head"><h3>LangSplat</h3><span class="tag">language</span></div>
+        <p>Language-embedded Gaussians: ask "how was the sponge grasped?" and the relevant splats light up.</p>
+      </a>
+      <a class="tool reveal" href="https://github.com/graspnet/anygrasp_sdk">
+        <div class="tool-head"><h3>AnyGrasp / GraspNet</h3><span class="tag">grasping</span></div>
+        <p>Grasp candidate generation over the reconstructed scene, filtered by Gaussian surface normals for physical plausibility.</p>
+      </a>
+    </div>
+  </section>
+
+  <section class="block" id="roadmap">
+    <div class="reveal">
+      <span class="sec-label">Roadmap</span>
+      <h2 class="sec-title">What we're building</h2>
+      <p class="sec-sub">Seven workstreams from data capture to a working demo. Progress is tracked publicly on GitHub.</p>
+    </div>
+
+    <div class="road-grid">
+      <a class="road reveal" href="https://github.com/Allocators-inzva/allocators/issues">
+        <div class="road-top"><span class="eno">01</span><span class="tcount">6 tasks</span></div>
+        <h3>Data Capture &amp; Dataset Prep</h3>
+        <p>Demo videos, capture guidelines, VITRA episode loaders and evaluation clips.</p>
+      </a>
+      <a class="road reveal" href="https://github.com/Allocators-inzva/allocators/issues">
+        <div class="road-top"><span class="eno">02</span><span class="tcount">6 tasks</span></div>
+        <h3>Sim Data Generation</h3>
+        <p>Isaac Lab egocentric recordings exported with perfect ground truth for scoring the pipeline.</p>
+      </a>
+      <a class="road reveal" href="https://github.com/Allocators-inzva/allocators/issues">
+        <div class="road-top"><span class="eno">03</span><span class="tcount">5 tasks</span></div>
+        <h3>3D Scene Reconstruction</h3>
+        <p>Gaussian splat training, LangSplat integration and per-Gaussian surface normals.</p>
+      </a>
+      <a class="road reveal" href="https://github.com/Allocators-inzva/allocators/issues">
+        <div class="road-top"><span class="eno">04</span><span class="tcount">7 tasks</span></div>
+        <h3>Motion &amp; Action Extraction</h3>
+        <p>Open-d4rt point tracks fused with GPT-4V action labels into timestamped segments.</p>
+      </a>
+      <a class="road reveal" href="https://github.com/Allocators-inzva/allocators/issues">
+        <div class="road-top"><span class="eno">05</span><span class="tcount">5 tasks</span></div>
+        <h3>Action Graph &amp; Grasp Estimation</h3>
+        <p>Object-state graphs and AnyGrasp candidates filtered by surface normals.</p>
+      </a>
+      <a class="road reveal" href="https://github.com/Allocators-inzva/allocators/issues">
+        <div class="road-top"><span class="eno">06</span><span class="tcount">5 tasks</span></div>
+        <h3>Demo UI &amp; Visualization</h3>
+        <p>Action graph viz, language scene queries and an in-browser splat viewer.</p>
+      </a>
+      <a class="road reveal" href="https://github.com/Allocators-inzva/allocators/issues">
+        <div class="road-top"><span class="eno">07</span><span class="tcount">6 tasks</span></div>
+        <h3>Validation &amp; Pitch</h3>
+        <p>Consistency tests plus quantitative evals against VITRA labels and sim ground truth.</p>
+      </a>
+    </div>
+
+    <div class="road-ctas reveal">
+      <a class="btn btn-solid" href="https://github.com/Allocators-inzva/allocators/issues">Track progress on GitHub</a>
+      <a class="btn btn-ghost" href="ROADMAP.md">Read the full roadmap</a>
+    </div>
+  </section>
+
+  <section class="block" id="team">
+    <div class="reveal">
+      <span class="sec-label">Team</span>
+      <h2 class="sec-title">Meet the team</h2>
+      <p class="sec-sub">Building Allocators at inzva.</p>
+    </div>
+    <div class="team-grid">
+      <div class="member reveal"><div class="avatar" aria-hidden="true">DE</div><h3>Defne Erkan</h3></div>
+      <div class="member reveal"><div class="avatar" aria-hidden="true">MS</div><h3>Muhammad Shayan Usman</h3></div>
+      <div class="member reveal"><div class="avatar" aria-hidden="true">AA</div><h3>Arda Alpay</h3></div>
+      <div class="member reveal"><div class="avatar" aria-hidden="true">ON</div><h3>Oğuz Nurlu</h3></div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="foot">
+      <span class="flogo"><span class="tick">&gt;</span> allocators<span class="tick">_</span></span>
+      <nav aria-label="Footer">
+      </nav>
+      <!-- <span class="fnote">Video of a human doing a task, turned into a structured action plan and grasp geometry a robot can execute. Built at inzva.</span> -->
+    </div>
+  </footer>
+
+</main>
+
+<script>
+/* ---------------- scroll reveal ---------------- */
+(() => {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const els = document.querySelectorAll(".reveal");
+  if (reduce || !("IntersectionObserver" in window)) {
+    els.forEach(el => el.classList.add("in"));
+    return;
+  }
+  let stagger = 0;
+  const io = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (!e.isIntersecting) return;
+      const delay = (stagger++ % 5) * 70;
+      e.target.style.transitionDelay = delay + "ms";
+      e.target.classList.add("in");
+      io.unobserve(e.target);
+    });
+    if (entries.every(e => e.isIntersecting)) stagger = 0;
+  }, { threshold: 0.12 });
+  els.forEach(el => io.observe(el));
+})();
+
+/* ---------------- hero: gaussian splat scenes ----------------
+   Scattered points condense once into a point-cloud scene that rotates
+   slowly forever. One scene is picked at random per page load: a man on
+   a disc, a Franka-style arm, a mug, a gripper grasping a sphere, an
+   open hand, a robot dog, or a teapot. Tracked points (grasp sites,
+   end effectors) leave trails. */
+(() => {
+  const canvas = document.getElementById("splats");
+  const ctx = canvas.getContext("2d");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const N = 1700;
+  const TRAILS = 6, TRAIL_LEN = 22;
+  const ASSEMBLE_MS = 1400;
+  const HOLD_MS = 30000;                 // scene lifetime before it degenerates
+  const DISPERSE_MS = 900;
+  const DISPERSE_STAGGER = 450;
+  const pts = [];
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const dir3 = () => {                 // random unit vector
+    let x, y, z, m;
+    do { x = rand(-1, 1); y = rand(-1, 1); z = rand(-1, 1); m = x*x + y*y + z*z; } while (m > 1 || m < 1e-4);
+    m = Math.sqrt(m);
+    return [x / m, y / m, z / m];
+  };
+
+  /* ---- surface samplers (y up) ---- */
+  function capsule(a, b, ra, rb) {     // tapered capsule between a and b
+    const u = Math.random();
+    const r = ra + (rb - ra) * u;
+    const d = dir3();
+    return [
+      a[0] + (b[0] - a[0]) * u + d[0] * r,
+      a[1] + (b[1] - a[1]) * u + d[1] * r,
+      a[2] + (b[2] - a[2]) * u + d[2] * r
+    ];
+  }
+  function sphere(c, r) {
+    const d = dir3();
+    return [c[0] + d[0] * r, c[1] + d[1] * r, c[2] + d[2] * r];
+  }
+  function disc(y, R) {                // horizontal platform disc + rim
+    if (Math.random() < 0.78) {
+      const r = Math.sqrt(Math.random()) * R;
+      const a = rand(0, Math.PI * 2);
+      return [r * Math.cos(a), y + rand(-0.012, 0.012), r * Math.sin(a)];
+    }
+    const a = rand(0, Math.PI * 2);
+    const d = dir3();
+    return [R * Math.cos(a) + d[0] * 0.02, y + d[1] * 0.02, R * Math.sin(a) + d[2] * 0.02];
+  }
+  function cylinderSide(cx, cz, r, y0, y1) {
+    const a = rand(0, Math.PI * 2);
+    const j = rand(-0.01, 0.01);
+    return [cx + (r + j) * Math.cos(a), rand(y0, y1), cz + (r + j) * Math.sin(a)];
+  }
+  function torusArc(c, R, tube, a0, a1) {   // vertical arc in the x-y plane (handles)
+    const a = rand(a0, a1);
+    const d = dir3();
+    return [
+      c[0] + R * Math.cos(a) + d[0] * tube,
+      c[1] + R * Math.sin(a) + d[1] * tube,
+      c[2] + d[2] * tube
+    ];
+  }
+  function ringY(y, R, tube) {              // horizontal ring in the x-z plane (rims)
+    const a = rand(0, Math.PI * 2);
+    const d = dir3();
+    return [
+      R * Math.cos(a) + d[0] * tube,
+      y + d[1] * tube,
+      R * Math.sin(a) + d[2] * tube
+    ];
+  }
+  function slab(c, hx, hy, hz) {            // flat box (palms, chassis)
+    return [c[0] + rand(-hx, hx), c[1] + rand(-hy, hy), c[2] + rand(-hz, hz)];
+  }
+
+  /* ---- scenes: parts are [weight, sampler, colorT, sizeRange, tracked] ---- */
+  const SCENES = [
+    { /* small man standing at the center of a large disc */
+      tilt: -0.20,
+      parts: [
+        [0.42, () => disc(-0.50, 0.85),                                          1.00, [1.3, 2.4], false],
+        [0.05, () => sphere([0, 0.52, 0], 0.082),                                0.85, [1.2, 2.1], false],  // head
+        [0.14, () => capsule([0, 0.42, 0], [0, 0.02, 0], 0.115, 0.08),           0.20, [1.3, 2.4], false],  // torso
+        [0.03, () => sphere([0, -0.02, 0], 0.095),                               0.25, [1.3, 2.3], false],  // hips
+        [0.05, () => capsule([-0.125, 0.38, 0], [-0.185, 0.08, 0.03], 0.04, 0.032), 0.55, [1.0, 1.8], false],
+        [0.06, () => capsule([0.13, 0.38, 0], [0.38, 0.20, 0.08], 0.04, 0.032),  0.55, [1.0, 1.8], true],   // reaching arm
+        [0.125, () => capsule([-0.065, 0.0, 0], [-0.09, -0.50, 0.01], 0.05, 0.038), 0.35, [1.1, 2.0], false],
+        [0.125, () => capsule([0.065, 0.0, 0], [0.09, -0.50, 0.02], 0.05, 0.038),   0.35, [1.1, 2.0], false]
+      ]
+    },
+    { /* Franka-style robot arm on a base */
+      tilt: -0.25, dy: -0.09, sc: 0.92,
+      parts: [
+        [0.30, () => disc(-0.55, 0.52),                                          1.00, [1.3, 2.4], false],
+        [0.09, () => capsule([0, -0.55, 0], [0, -0.28, 0], 0.085, 0.075),        0.20, [1.4, 2.5], false],  // column
+        [0.045, () => sphere([0, -0.26, 0], 0.075),                              0.85, [1.3, 2.3], false],  // joint 1
+        [0.125, () => capsule([0, -0.26, 0], [0.22, 0.18, 0.06], 0.058, 0.05),   0.25, [1.3, 2.4], false],  // link 1
+        [0.045, () => sphere([0.22, 0.18, 0.06], 0.068),                         0.85, [1.3, 2.3], false],  // elbow
+        [0.115, () => capsule([0.22, 0.18, 0.06], [0.02, 0.52, 0.14], 0.05, 0.044), 0.30, [1.2, 2.2], false], // link 2
+        [0.045, () => sphere([0.02, 0.52, 0.14], 0.06),                          0.85, [1.2, 2.2], false],  // wrist
+        [0.07, () => capsule([0.02, 0.52, 0.14], [0.14, 0.66, 0.22], 0.045, 0.04), 0.30, [1.1, 2.0], false], // hand
+        [0.08, () => capsule([0.14, 0.66, 0.22], [0.21, 0.77, 0.26], 0.026, 0.02), 1.00, [1.0, 1.8], true],  // finger a
+        [0.08, () => capsule([0.14, 0.66, 0.22], [0.09, 0.79, 0.29], 0.026, 0.02), 1.00, [1.0, 1.8], true]   // finger b
+      ]
+    },
+    { /* mug on a platform, trails on the handle (the grasp site) */
+      tilt: -0.35,
+      parts: [
+        [0.36, () => disc(-0.42, 0.72),                                          1.00, [1.3, 2.4], false],
+        [0.34, () => cylinderSide(0, 0, 0.26, -0.40, 0.12),                      0.22, [1.4, 2.6], false],  // body
+        [0.05, () => disc(-0.40, 0.24),                                          0.25, [1.3, 2.2], false],  // bottom
+        [0.08, () => ringY(0.12, 0.26, 0.02),                                    0.85, [1.1, 2.0], false],  // rim
+        [0.17, () => torusArc([0.30, -0.14, 0], 0.15, 0.032, -1.35, 1.35),       1.00, [1.2, 2.2], true]    // handle
+      ]
+    },
+    { /* parallel-jaw gripper grasping a sphere */
+      tilt: -0.25,
+      parts: [
+        [0.34, () => disc(-0.30, 0.55),                                          1.00, [1.3, 2.4], false],
+        [0.12, () => capsule([0, 0.62, 0], [0, 0.34, 0], 0.075, 0.07),           0.20, [1.4, 2.5], false],  // wrist
+        [0.10, () => capsule([-0.17, 0.34, 0], [0.17, 0.34, 0], 0.05, 0.05),     0.30, [1.3, 2.3], false],  // palm bar
+        [0.10, () => capsule([-0.17, 0.34, 0], [-0.13, -0.02, 0], 0.038, 0.032), 0.30, [1.2, 2.1], false],  // finger l
+        [0.10, () => capsule([0.17, 0.34, 0], [0.13, -0.02, 0], 0.038, 0.032),   0.30, [1.2, 2.1], false],  // finger r
+        [0.13, () => sphere([0, 0.02, 0], 0.16),                                 1.00, [1.2, 2.2], true],   // object
+        [0.055, () => sphere([-0.125, -0.04, 0], 0.03),                          0.85, [1.0, 1.8], true],   // pad l
+        [0.055, () => sphere([0.125, -0.04, 0], 0.03),                           0.85, [1.0, 1.8], true]    // pad r
+      ]
+    },
+    { /* open hand reaching over a platform */
+      tilt: -0.25,
+      parts: [
+        [0.34, () => disc(-0.40, 0.62),                                          1.00, [1.3, 2.4], false],
+        [0.08, () => capsule([0, -0.18, 0], [0, -0.04, 0], 0.05, 0.06),          0.20, [1.3, 2.3], false],  // wrist
+        [0.19, () => slab([0, 0.06, 0], 0.105, 0.10, 0.024),                     0.25, [1.2, 2.2], false],  // palm
+        [0.08, () => capsule([0.05, 0.16, 0], [0.10, 0.40, 0.02], 0.028, 0.022), 0.55, [1.0, 1.8], true],   // index
+        [0.08, () => capsule([0, 0.17, 0], [0, 0.44, 0.02], 0.028, 0.022),       0.55, [1.0, 1.8], true],   // middle
+        [0.08, () => capsule([-0.05, 0.16, 0], [-0.09, 0.40, 0.02], 0.028, 0.022), 0.55, [1.0, 1.8], true], // ring
+        [0.07, () => capsule([-0.10, 0.14, 0], [-0.16, 0.32, 0.02], 0.024, 0.02),  0.55, [1.0, 1.8], true], // pinky
+        [0.08, () => capsule([0.10, 0.05, 0.02], [0.22, 0.16, 0.06], 0.03, 0.024), 0.85, [1.0, 1.8], true]  // thumb
+      ]
+    },
+    { /* Spot-style quadruped: boxy chassis, articulated knees, no head */
+      tilt: -0.25,
+      parts: [
+        [0.34, () => disc(-0.43, 0.75),                                          1.00, [1.3, 2.4], false],
+        [0.24, () => slab([0, -0.02, 0], 0.30, 0.075, 0.09),                     0.22, [1.4, 2.5], false],  // chassis
+        [0.03, () => slab([0.31, -0.02, 0], 0.015, 0.06, 0.07),                  0.85, [1.1, 2.0], true],   // sensor face
+        [0.05, () => capsule([0.20, -0.10, 0.10], [0.13, -0.25, 0.11], 0.034, 0.028),   0.35, [1.1, 2.0], false],  // upper legs
+        [0.05, () => capsule([0.20, -0.10, -0.10], [0.13, -0.25, -0.11], 0.034, 0.028), 0.35, [1.1, 2.0], false],
+        [0.05, () => capsule([-0.20, -0.10, 0.10], [-0.27, -0.25, 0.11], 0.034, 0.028), 0.35, [1.1, 2.0], false],
+        [0.05, () => capsule([-0.20, -0.10, -0.10], [-0.27, -0.25, -0.11], 0.034, 0.028), 0.35, [1.1, 2.0], false],
+        [0.04, () => capsule([0.13, -0.25, 0.11], [0.19, -0.415, 0.11], 0.026, 0.02),    0.35, [1.0, 1.9], false],  // lower legs
+        [0.04, () => capsule([0.13, -0.25, -0.11], [0.19, -0.415, -0.11], 0.026, 0.02),  0.35, [1.0, 1.9], false],
+        [0.04, () => capsule([-0.27, -0.25, 0.11], [-0.21, -0.415, 0.11], 0.026, 0.02),  0.35, [1.0, 1.9], false],
+        [0.04, () => capsule([-0.27, -0.25, -0.11], [-0.21, -0.415, -0.11], 0.026, 0.02), 0.35, [1.0, 1.9], false],
+        [0.0075, () => sphere([0.19, -0.415, 0.11], 0.022),                      0.85, [1.0, 1.7], true],   // feet
+        [0.0075, () => sphere([0.19, -0.415, -0.11], 0.022),                     0.85, [1.0, 1.7], true],
+        [0.0075, () => sphere([-0.21, -0.415, 0.11], 0.022),                     0.85, [1.0, 1.7], true],
+        [0.0075, () => sphere([-0.21, -0.415, -0.11], 0.022),                    0.85, [1.0, 1.7], true]
+      ]
+    },
+    { /* teapot on a platform */
+      tilt: -0.30,
+      parts: [
+        [0.36, () => disc(-0.42, 0.68),                                          1.00, [1.3, 2.4], false],
+        [0.30, () => sphere([0, -0.08, 0], 0.26),                                0.22, [1.4, 2.6], false],  // body
+        [0.06, () => ringY(0.14, 0.13, 0.02),                                    0.85, [1.1, 2.0], false],  // lid rim
+        [0.04, () => sphere([0, 0.22, 0], 0.05),                                 0.85, [1.1, 2.0], false],  // knob
+        [0.09, () => capsule([0.24, -0.06, 0], [0.42, 0.10, 0], 0.045, 0.03),    0.55, [1.1, 2.0], false],  // spout
+        [0.03, () => capsule([0.42, 0.10, 0], [0.46, 0.18, 0], 0.03, 0.024),     0.85, [1.0, 1.8], true],   // spout tip
+        [0.12, () => torusArc([-0.28, -0.06, 0], 0.16, 0.03, Math.PI * 0.45, Math.PI * 1.55), 1.00, [1.1, 2.1], true] // handle
+      ]
+    }
+  ];
+
+  let sceneIdx = Math.floor(Math.random() * SCENES.length);
+  let TILT = 0, SC = 1;
+
+  for (let i = 0; i < N; i++) {
+    pts.push({
+      x: 0, y: 0, z: 0, t: 0, size: 1,
+      sx: Math.random(), sy: Math.random(),                  // scattered home (0..1)
+      jx: rand(-6, 6), jy: rand(-6, 6),
+      delay: 0, dDelay: 0,
+      phase: rand(0, Math.PI * 2),
+      trail: null
+    });
+  }
+
+  function buildScene(idx) {
+    const scene = SCENES[idx];
+    const parts = scene.parts;
+    TILT = scene.tilt;
+    SC = scene.sc || 1;
+    const trackIdx = [];
+    for (let i = 0; i < N; i++) {
+      const p = pts[i];
+      let pick = Math.random(), part = parts[parts.length - 1];
+      for (const q of parts) { if ((pick -= q[0]) <= 0) { part = q; break; } }
+      const [x, y, z] = part[1]();
+      p.x = x; p.y = y + (scene.dy || 0); p.z = z;
+      p.t = part[2];
+      p.size = rand(part[3][0], part[3][1]);
+      const distC = Math.hypot(p.x, p.y, p.z);               // condense center-out
+      p.delay = 3 + (distC / 0.9) * 1000 + rand(0, 400);
+      p.dDelay = rand(0, DISPERSE_STAGGER);                  // degenerate stagger
+      p.trail = null;
+      if (part[4]) trackIdx.push(i);
+    }
+    for (let k = 0; k < TRAILS && trackIdx.length; k++) {
+      pts[trackIdx[Math.floor(Math.random() * trackIdx.length)]].trail = [];
+    }
+  }
+  buildScene(sceneIdx);
+
+  /* pre-rendered gaussian sprites */
+  function sprite(color) {
+    const s = document.createElement("canvas");
+    s.width = s.height = 64;
+    const c = s.getContext("2d");
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, color);
+    g.addColorStop(0.55, color);                // solid core, tight falloff -> crisp points
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+    return s;
+  }
+  const spGreen = sprite("rgba(40, 210, 92, .95)");
+  const spCyan  = sprite("rgba(34, 211, 238, .9)");
+  const spGray  = sprite("rgba(148, 163, 184, .5)");
+
+  let W = 0, H = 0, dpr = 1;
+  function resize() {
+    dpr = Math.min(devicePixelRatio || 1, 2);
+    W = canvas.clientWidth; H = canvas.clientHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  addEventListener("resize", resize);
+
+  let start = performance.now();
+  let sceneStart = start;
+
+  function frame(now) {
+    const elapsed = now - start;
+    let tScene = now - sceneStart;
+
+    /* scene timer: hold, degenerate, then form the next scene */
+    if (!reduce && tScene > HOLD_MS + DISPERSE_STAGGER + DISPERSE_MS + 150) {
+      sceneIdx = (sceneIdx + 1) % SCENES.length;
+      buildScene(sceneIdx);
+      sceneStart = now;
+      tScene = 0;
+    }
+
+    /* slow, constant rotation around the vertical axis, per-scene tilt */
+    const rotY = elapsed * 0.00013;
+    const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+    const cosX = Math.cos(TILT), sinX = Math.sin(TILT);
+
+    /* figure anchored right-of-center; centers on small screens */
+    const cx = W > 860 ? W * 0.68 : W * 0.5;
+    const cy = H * 0.50 + Math.sin(elapsed * 0.00035) * H * 0.010;  // gentle drift
+    const scale = Math.min(W, H) * 0.52 * SC;
+
+    /* keep splat concentration constant across screen sizes: as the figure
+       shrinks, shrink the sprites with it so overlap density stays constant */
+    const shrink = Math.min(1, scale / 470);           // 1 on desktop, <1 on small screens
+    const sizeK = Math.max(0.4, shrink);               // sprites track figure size
+    const densK = 0.5 + 0.4 * shrink;                  // dim as points concentrate (no white)
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+
+    for (const p of pts) {
+      /* 3D rotate + project (canvas y grows downward, model y is up) */
+      let x1 = p.x * cosY - p.z * sinY;
+      let z1 = p.x * sinY + p.z * cosY;
+      let y1 = p.y * cosX - z1 * sinX;
+      let z2 = p.y * sinX + z1 * cosX;
+      const persp = 1 / (1 + z2 * 0.35);
+      const px3 = cx + x1 * scale * persp;
+      const py3 = cy - y1 * scale * persp;
+
+      /* condense in, hold for HOLD_MS, then degenerate back to scatter */
+      let e = 1;
+      if (!reduce) {
+        const u = tScene < HOLD_MS
+          ? Math.min(1, Math.max(0, (tScene - p.delay) / ASSEMBLE_MS))
+          : 1 - Math.min(1, Math.max(0, (tScene - HOLD_MS - p.dDelay) / DISPERSE_MS));
+        e = u < 0.5
+          ? 2 * u * u
+          : 1 - Math.pow(-2 * u + 2, 2) / 2;    // easeInOutQuad
+      }
+      const px2 = p.sx * W + p.jx;
+      const py2 = p.sy * H + p.jy;
+      const px = px2 + (px3 - px2) * e;
+      const py = py2 + (py3 - py2) * e;
+
+      const depth = Math.max(0.25, Math.min(1, persp * 1.05));
+      const twinkle = 0.86 + 0.14 * Math.sin(elapsed * 0.0011 + p.phase);
+      const sz = p.size * (0.7 + e * 1.6) * depth * 2.8 * sizeK;
+      const alpha = (0.12 + e * 0.5) * depth * twinkle * densK;
+
+      const sp = e < 0.35 ? spGray : (p.t > 0.72 ? spCyan : spGreen);
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sp, px - sz / 2, py - sz / 2, sz, sz);
+
+      /* motion trails on tracked points (grasp sites, end effectors) */
+      if (p.trail && e > 0.95) {
+        p.trail.push(px, py);
+        if (p.trail.length > TRAIL_LEN * 2) p.trail.splice(0, 2);
+        if (p.trail.length >= 4) {
+          ctx.globalAlpha = 0.25;
+          ctx.strokeStyle = "rgba(34, 211, 238, 1)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(p.trail[0], p.trail[1]);
+          for (let i = 2; i < p.trail.length; i += 2) ctx.lineTo(p.trail[i], p.trail[i + 1]);
+          ctx.stroke();
+        }
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  if (reduce) {
+    /* static assembled render, no loop */
+    frame(start);
+    addEventListener("resize", () => frame(start));
+    return;
+  }
+
+  let running = true, raf;
+  function loop(now) {
+    frame(now);
+    if (running) raf = requestAnimationFrame(loop);
+  }
+  raf = requestAnimationFrame(loop);
+
+  /* pause when tab hidden or hero scrolled away */
+  function setRunning(on) {
+    if (on === running) return;
+    running = on;
+    if (on) raf = requestAnimationFrame(loop);
+    else cancelAnimationFrame(raf);
+  }
+  document.addEventListener("visibilitychange", () => setRunning(!document.hidden));
+  new IntersectionObserver(
+    ([e]) => setRunning(e.isIntersecting && !document.hidden),
+    { threshold: 0 }
+  ).observe(canvas);
+})();
+</script>
+</body>
+</html>
